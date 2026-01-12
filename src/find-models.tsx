@@ -16,34 +16,6 @@ import {
   getCachedModels,
 } from "./api";
 
-// Calculate fuzzy match score for a single term (lower is better)
-function termScore(text: string, term: string): number {
-  const lowerText = text.toLowerCase();
-  const lowerTerm = term.toLowerCase();
-
-  let termIndex = 0;
-  let score = 0;
-  let consecutiveBonus = 0;
-
-  for (let i = 0; i < lowerText.length && termIndex < lowerTerm.length; i++) {
-    if (lowerText[i] === lowerTerm[termIndex]) {
-      score += 1 + consecutiveBonus;
-      consecutiveBonus += 2;
-      termIndex++;
-    } else {
-      consecutiveBonus = 0;
-      score += 0.5;
-    }
-  }
-
-  // Penalty for not matching entire term
-  if (termIndex < lowerTerm.length) {
-    return Infinity;
-  }
-
-  return score;
-}
-
 export default function FindModels() {
   const [models, setModels] = useState<OpenRouterModel[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -136,38 +108,31 @@ export default function FindModels() {
     loadModels();
   }, []);
 
-  // Multi-term search with tag support
+  const fuzzyMatch = (text: string, query: string): boolean => {
+    let queryIndex = 0;
+    for (let i = 0; i < text.length && queryIndex < query.length; i++) {
+      if (text[i] === query[queryIndex]) {
+        queryIndex++;
+      }
+    }
+    return queryIndex === query.length;
+  };
+
+  // Multi-term fuzzy search
   const filteredModels = useMemo(() => {
     if (!searchText.trim()) {
       return [...models].sort((a, b) => b.created - a.created);
     }
 
-    // Split into terms (space-separated)
-    const allTerms = searchText.toLowerCase().split(/\s+/).filter(Boolean);
-
-    // Separate tag filters (starting with :) from search terms
-    const tagFilters = allTerms.filter((t) => t.startsWith(':'));
-    const searchTerms = allTerms.filter((t) => !t.startsWith(':'));
-
-    console.log('Search:', { searchText, allTerms, tagFilters, searchTerms });
+    const searchTerms = searchText.toLowerCase().split(/\s+/).filter(Boolean);
 
     const filtered = models.filter((model) => {
       const idLower = model.id.toLowerCase();
-      const nameLower = (model.name || '').toLowerCase();
+      const nameLower = (model.name || "").toLowerCase();
 
-      // Check tag filters first (all must match exactly in model ID)
-      for (const tag of tagFilters) {
-        if (!idLower.includes(tag)) {
-          return false;
-        }
-      }
-
-      // Check search terms (all must match as substrings in id or name)
-      // All search terms are required
+      // All search terms must fuzzy match in id or name
       for (const term of searchTerms) {
-        const idMatch = idLower.includes(term);
-        const nameMatch = nameLower.includes(term);
-        if (!idMatch && !nameMatch) {
+        if (!fuzzyMatch(idLower, term) && !fuzzyMatch(nameLower, term)) {
           return false;
         }
       }
@@ -175,8 +140,6 @@ export default function FindModels() {
       return true;
     });
 
-    console.log('Filtered count:', filtered.length);
-    // Sort by date (newest first)
     return filtered.sort((a, b) => b.created - a.created);
   }, [searchText, models]);
 
@@ -227,8 +190,6 @@ export default function FindModels() {
                 onAction={() => copyToClipboard(model.name)}
               />
               <Action.OpenInBrowser
-                // Preserve brand capitalization; ignore title-case rule for brand names
-                // eslint-disable-next-line @raycast/prefer-title-case
                 title="View on OpenRouter"
                 shortcut={Keyboard.Shortcut.Common.Open}
                 url={`https://openrouter.ai/models/${model.id}`}
