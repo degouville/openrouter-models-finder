@@ -8,13 +8,41 @@ import {
   Icon,
   Keyboard,
 } from "@raycast/api";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   fetchOpenRouterModels,
   OpenRouterModel,
   formatTokens,
   getCachedModels,
 } from "./api";
+
+// Calculate fuzzy match score for a single term (lower is better)
+function termScore(text: string, term: string): number {
+  const lowerText = text.toLowerCase();
+  const lowerTerm = term.toLowerCase();
+
+  let termIndex = 0;
+  let score = 0;
+  let consecutiveBonus = 0;
+
+  for (let i = 0; i < lowerText.length && termIndex < lowerTerm.length; i++) {
+    if (lowerText[i] === lowerTerm[termIndex]) {
+      score += 1 + consecutiveBonus;
+      consecutiveBonus += 2;
+      termIndex++;
+    } else {
+      consecutiveBonus = 0;
+      score += 0.5;
+    }
+  }
+
+  // Penalty for not matching entire term
+  if (termIndex < lowerTerm.length) {
+    return Infinity;
+  }
+
+  return score;
+}
 
 export default function FindModels() {
   const [models, setModels] = useState<OpenRouterModel[]>([]);
@@ -108,16 +136,49 @@ export default function FindModels() {
     loadModels();
   }, []);
 
-  const filteredModels = models
-    .filter(
-      (model) =>
-        model.id.toLowerCase().includes(searchText.toLowerCase()) ||
-        model.name.toLowerCase().includes(searchText.toLowerCase()),
-    )
-    .sort((a, b) => {
-      // Sort by release date, newest first
-      return b.created - a.created;
+  // Multi-term search with tag support
+  const filteredModels = useMemo(() => {
+    if (!searchText.trim()) {
+      return [...models].sort((a, b) => b.created - a.created);
+    }
+
+    // Split into terms (space-separated)
+    const allTerms = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+
+    // Separate tag filters (starting with :) from search terms
+    const tagFilters = allTerms.filter((t) => t.startsWith(':'));
+    const searchTerms = allTerms.filter((t) => !t.startsWith(':'));
+
+    console.log('Search:', { searchText, allTerms, tagFilters, searchTerms });
+
+    const filtered = models.filter((model) => {
+      const idLower = model.id.toLowerCase();
+      const nameLower = (model.name || '').toLowerCase();
+
+      // Check tag filters first (all must match exactly in model ID)
+      for (const tag of tagFilters) {
+        if (!idLower.includes(tag)) {
+          return false;
+        }
+      }
+
+      // Check search terms (all must match as substrings in id or name)
+      // All search terms are required
+      for (const term of searchTerms) {
+        const idMatch = idLower.includes(term);
+        const nameMatch = nameLower.includes(term);
+        if (!idMatch && !nameMatch) {
+          return false;
+        }
+      }
+
+      return true;
     });
+
+    console.log('Filtered count:', filtered.length);
+    // Sort by date (newest first)
+    return filtered.sort((a, b) => b.created - a.created);
+  }, [searchText, models]);
 
   async function copyToClipboard(modelId: string) {
     try {
